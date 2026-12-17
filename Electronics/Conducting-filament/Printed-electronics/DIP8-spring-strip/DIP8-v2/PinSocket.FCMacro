@@ -1,0 +1,14 @@
+"""Run from the extracted folder with the adjacent Python files."""
+import sys, os, runpy
+folder = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, folder)
+# Isolate this build from any earlier library version cached by FreeCAD.
+saved = {k: sys.modules.pop(k, None) for k in ('chip_holder','pin_socket')}
+try:
+    runpy.run_path(os.path.join(folder, "pin_socket.py"), run_name="__main__")
+finally:
+    sys.path.remove(folder)
+    for key, module in saved.items():
+        sys.modules.pop(key, None)
+        if module is not None:
+            sys.modules[key] = module

@@ -1,0 +1,120 @@
+"""Single FFF socket. Dimensions in mm. +Z is up, +Y is the exposed terminal.
+Print as modelled. Break the conducting spring off at the thin neck and
+trim any projecting stub flush. Keep the same orientation, move the spring
+towards -Y and seat its tapered foot at the rear of the bore. The spring
+bows towards -Y. Insert the separate square pin vertically at the origin.
+"""
+import FreeCAD as App
+import Part
+from math import isfinite
+V = App.Vector
+
+PITCH = 2.54
+PIN = 0.60
+CORE = 1.74
+SIDE_WALL = 0.80
+LENGTH = 6.4
+HEIGHT = 9.2
+FLOOR = 0.8
+BORE = 0.94                 # X width
+FRONT = -PIN/2
+BACK = 1.60                 # rear face of bore
+SEAT = 2.8                  # pin stops here
+ROOT = 1.2                  # bottom of foot
+FOOT = 1.0                  # foot length in Y
+PRESS = 0.04                # nominal interference in Y only
+LEAF_WIDTH = 0.80           # across X
+LEAF_THICKNESS = 0.45       # along Y
+DEFLECTION = 0.12           # designed interference with square pin
+TAB = 0.40                  # width in Y
+TAB_HEIGHT = 0.60
+OFFSET = 0.90               # spring offset towards rear while printing
+
+
+def _box(width, y0, y1, z0, z1):
+    return Part.makeBox(width, y1-y0, z1-z0, V(-width/2,y0,z0))
+
+
+def _one(shape):
+    shape = shape.removeSplitter()
+    if len(shape.Solids) != 1 or not shape.isValid():
+        raise ValueError("Expected one valid solid. Check socket dimensions.")
+    return shape.Solids[0]
+
+
+def _spring(travel=0.0, seated=False):
+    # Side profile extruded across X. For the optional assembly illustration
+    # only, compress the foot and shift the nose by the specified travel.
+    f = BACK-FOOT + (PRESS if seated else 0)
+    tip = FRONT+PIN-DEFLECTION+travel
+    t = LEAF_THICKNESS
+    shoulder = SEAT+0.2
+    nose = HEIGHT-1.6
+    top = HEIGHT-0.2
+    lip = tip+0.40
+    yz = [(f+0.2,ROOT),(BACK-0.2,ROOT),(BACK,ROOT+0.2),
+          (BACK,SEAT),(f+t,SEAT),(f+t,shoulder),
+          (tip+t,nose),(tip+t,nose+0.4),(lip+t,top),
+          (lip,top),(tip,nose+0.4),(tip,nose),(f,shoulder),
+          (f,ROOT+0.2)]
+    pts = [V(-LEAF_WIDTH/2,y,z) for y,z in yz]
+    return _one(Part.Face(Part.makePolygon(pts+pts[:1])).extrude(V(LEAF_WIDTH,0,0)))
+
+
+def _pieces():
+    if not (0 < CORE < PITCH and PITCH < CORE+2*SIDE_WALL <= 2*PITCH-CORE+1e-9
+            and PIN < BORE < CORE and 0 < LEAF_WIDTH < BORE
+            and 0 < DEFLECTION < PIN and 0 <= PRESS < 0.2
+            and 0 < TAB <= FOOT-0.4 and BACK-FOOT/2+OFFSET-TAB/2 >= BACK):
+        raise ValueError("Check row spacing, pin, spring or tab dimensions.")
+    half = LENGTH/2
+    blank = _box(CORE,-half+SIDE_WALL,half,FLOOR,HEIGHT)
+    # U-shaped jacket, open at +Y, with insulating sole below.
+    jacket = _one(_box(CORE+2*SIDE_WALL,-half,half,0,HEIGHT).cut(blank))
+    cavity = _box(BORE,FRONT,BACK,SEAT,HEIGHT+1)
+    mortise = _box(BORE,BACK-FOOT+PRESS,BACK,ROOT,SEAT+0.1)
+    body = _one(blank.cut(cavity.fuse(mortise)))
+    centre = BACK-FOOT/2+OFFSET
+    tab = _box(LEAF_WIDTH,centre-TAB/2,centre+TAB/2,HEIGHT,HEIGHT+TAB_HEIGHT)
+    spring = _spring()
+    spring.translate(V(0,OFFSET,HEIGHT+TAB_HEIGHT-ROOT))
+    return body, jacket, tab, spring
+
+
+def pin_socket(x=0, y=0, z=0, theta=0):
+    """Return (conductor including breakaway spring, insulator) as two solids.
+    Base centre and pin axis are at x,y. Degrees anticlockwise from +Y
+    when viewed from above. For theta=0 step neighbouring sockets along X
+    by PITCH. Fuse their insulators and keep conductors independent.
+    """
+    if not all(map(isfinite,(x,y,z,theta))):
+        raise ValueError("Use finite coordinates and angle")
+    body, jacket, tab, spring = _pieces()
+    conductor = _one(body.fuse(tab).fuse(spring))
+    p = App.Placement(V(x,y,z),App.Rotation(V(0,0,1),theta))
+    for shape in (conductor,jacket):
+        shape.Placement = p.multiply(shape.Placement)
+    return conductor, jacket
+
+
+def show_test(conducting, insulating):
+    doc = App.listDocuments().get("PinSocketTest") or App.newDocument("PinSocketTest")
+    App.setActiveDocument(doc.Name)
+    for name, shape, colour in [("Conductor",conducting,(0.21,0.26,0.30)),
+                                ("Insulator",insulating,(1.0,1.0,1.0))]:
+        obj = doc.getObject(name) or doc.addObject("Part::Feature",name)
+        obj.Shape = shape
+        if App.GuiUp:
+            obj.ViewObject.ShapeColor = colour
+            obj.ViewObject.DisplayMode = "Flat Lines"
+    doc.recompute()
+    if App.GuiUp:
+        import FreeCADGui as Gui
+        view = Gui.activeDocument().activeView()
+        view.viewAxonometric()
+        view.fitAll()
+
+
+if __name__ == "__main__":
+    conducting, insulating = pin_socket()
+    show_test(conducting, insulating)
